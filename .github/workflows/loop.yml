@@ -38,7 +38,7 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          YT_REFRESH_TOKEN_TOPSTORIES: ${{ secrets.YT_REFRESH_TOKEN_TOPSTORIES }}
+          YT_REFRESH_TOKEN_TOPSTORIES: ${{ secrets.TS_YT_REFRESH_TOKEN }}
           BM_YT_REFRESH_TOKEN: ${{ secrets.BM_YT_REFRESH_TOKEN }}
         run: python loop/collect.py
       - name: Pull new Instagram comments (for the daily reply step)
