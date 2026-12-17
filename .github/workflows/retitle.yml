@@ -1,0 +1,46 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/retitle.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Retitle a video
+on:
+  workflow_dispatch:
+    inputs:
+      video_id: {description: "YouTube video id", required: true}
+      title: {description: "New title", required: true}
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  retitle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Retitle
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          VID: ${{ github.event.inputs.video_id }}
+          TITLE: ${{ github.event.inputs.title }}
+        run: python longform/retitle.py "$VID" "$TITLE"
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-retitle-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log retitle" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

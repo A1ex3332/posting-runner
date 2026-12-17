@@ -1,0 +1,61 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/quality-top.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Quality team - top videos per niche
+
+on:
+  schedule:
+    - cron: "11 5 * * 2,5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  top:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          sparse-checkout: |
+            ci
+            hub
+            shorts
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python hub/top_videos.py
+      - run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add hub/top
+          git diff --cached --quiet && exit 0
+          git commit -m "Quality: top videos per niche"
+          git pull --rebase origin main
+          git push
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-quality-top-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log quality-top" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

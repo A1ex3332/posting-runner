@@ -1,0 +1,109 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/shorts.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Autopost YouTube Short
+
+on:
+  schedule:
+    - cron: "47 8 * * *"
+    - cron: "47 9 * * *"
+    - cron: "47 10 * * *"
+    - cron: "47 12 * * *"
+    - cron: "47 14 * * *"
+    - cron: "47 15 * * *"
+    - cron: "47 16 * * *"
+    - cron: "47 18 * * *"
+    - cron: "47 23 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = check the keys and show the next video, post = upload the next Short"
+        required: true
+        default: test
+        type: choice
+        options: [test, post]
+      slot:
+        description: "Posting slot hour in UTC (used by the outside timer, leave empty for a manual post)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: write   # ci/kick.py starts the other lanes
+
+concurrency:
+  group: pieceworks-youtube   # shared with autopost.yml (see there)
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.mp4
+            !*.mov
+            !*.part[0-9]*
+
+      - name: Fetch only the videos this run can still post
+        run: python3 ci/lean_media.py --only shorts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run uploader
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: ${{ vars.YT_PRIVACY || 'private' }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MEDIA_REPO_TOKEN: ${{ secrets.MEDIA_REPO_TOKEN }}
+          SCHEDULE: ${{ github.event.schedule || (github.event.inputs.slot != '' && format('47 {0} * * *', github.event.inputs.slot)) || '' }}
+          SLOT_FROM_INPUT: ${{ github.event.inputs.slot }}
+        run: python shorts/post_short.py "${{ github.event.inputs.mode || 'post' }}"
+
+      - name: Save posted list
+        if: (github.event.inputs.mode || 'post') == 'post'
+        run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add shorts/posted.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Shorts: record posted video"
+          git pull --rebase origin main
+          git push
+
+      - name: Backup timer for the other lanes (Top Stories, hipersas, Designed That Way)
+        if: always() && github.event_name == 'workflow_dispatch' && github.actor != 'github-actions[bot]' && github.event.inputs.mode == 'post' && github.event.inputs.slot != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLOT: ${{ github.event.inputs.slot }}
+        run: python3 ci/kick.py
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-shorts-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log shorts" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

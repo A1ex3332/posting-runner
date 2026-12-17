@@ -1,0 +1,58 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/hub-status.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Hub status (free, daily)
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          sparse-checkout: |
+            ci
+            hub
+            loop
+            shorts
+            news
+            longform
+            autopost
+          sparse-checkout-cone-mode: true
+      - run: python3 hub/status.py
+      - run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add hub/STATUS.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Hub: daily status"
+          git pull --rebase origin main
+          git push
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-hub-status-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log hub-status" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

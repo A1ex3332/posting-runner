@@ -1,0 +1,158 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/autopost.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Autopost reel
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+    - cron: "23 5 * * *"   # catch-up tick (accounts with "catch_up_slots" fill whichever slot is due)
+    - cron: "23 9 * * *"
+    - cron: "23 13 * * *"
+    - cron: "53 14 * * *"   # 2026-12-16: 14:47 chop slot (backup tick; the on-time start comes via shorts.yml -> ci/kick.py)
+    - cron: "23 17 * * *"
+    - cron: "23 20 * * *"
+    - cron: "23 23 * * *"   # catch-up tick
+    - cron: "53 2 * * *"
+    - cron: "23 3 * * *"
+    - cron: "53 20 * * *"
+    - cron: "23 21 * * *"
+    - cron: "23 22 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = check token and list trending sounds, post = publish the next reel now"
+        required: true
+        default: test
+        type: choice
+        options: [test, post, probe]
+      probe_file:
+        description: "probe only: a file in videos/ to upload in a few encodes (nothing is published)"
+        required: false
+        default: ""
+      account:
+        description: "Which account (folder name in autopost/accounts/), or all"
+        required: true
+        default: all
+        type: choice
+        options: [all, viralclipsreelz, pepinfo07]
+      slot:
+        description: "Posting slot hour in UTC (used by the outside timer, leave empty for a manual post)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: write   # ci/kick.py starts the other lanes
+
+concurrency:
+  group: pieceworks-youtube   # shared with shorts.yml: both post to Pieceworks, so never at the same time (17 Dec two Shorts went out 13 s apart)
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.mp4
+            !*.mov
+            !*.part[0-9]*
+
+      - name: Fetch only the videos this run can still post
+        run: python3 ci/lean_media.py --days 4 --only autopost/accounts --only shorts/videos
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Make sure ffmpeg is available (re-encodes videos over 20 MB)
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+
+      - name: Run poster for each account
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          SCHEDULE: ${{ github.event.schedule || (github.event.inputs.slot != '' && format('23 {0} * * *', github.event.inputs.slot)) || '' }}
+          MODE: ${{ github.event.inputs.mode || 'post' }}
+          ACCOUNT: ${{ github.event.inputs.account || 'all' }}
+          PROBE_FILE: ${{ github.event.inputs.probe_file || '' }}
+        run: |
+          if curl -sfo /dev/null "https://raw.githubusercontent.com/A1ex3332/clipping-setup/${GITHUB_SHA}/autopost/README.md"; then
+            export VIDEO_URL_BASE="https://raw.githubusercontent.com/A1ex3332/clipping-setup/${GITHUB_SHA}"
+            echo "Repo is public: videos will be fetched by URL (keeps the sound)."
+          else
+            echo "Repo is private: videos upload directly, and Instagram may drop the sound."
+          fi
+          status=0
+          for dir in autopost/accounts/*/; do
+            name=$(basename "$dir")
+            if [ "$ACCOUNT" != "all" ] && [ "$ACCOUNT" != "$name" ]; then continue; fi
+            python autopost/post_reel.py "$MODE" "$name" || status=1
+            echo
+          done
+          echo "VIDEO_URL_BASE=${VIDEO_URL_BASE:-}" >> "$GITHUB_ENV"
+          exit $status
+
+      - name: Cross-post to TikTok and YouTube through Buffer
+        if: always()
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}          # yt_dupe: skip Shorts already on the channel
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          MEDIA_REPO_TOKEN: ${{ secrets.MEDIA_REPO_TOKEN }}
+          MODE: ${{ github.event.inputs.mode || 'post' }}
+          ACCOUNT: ${{ github.event.inputs.account || 'all' }}
+        run: |
+          if [ "$MODE" = "probe" ]; then exit 0; fi
+          if [ "$MODE" != "post" ]; then python autopost/buffer_crosspost.py test; exit 0; fi
+          for dir in autopost/accounts/*/; do
+            name=$(basename "$dir")
+            if [ "$ACCOUNT" != "all" ] && [ "$ACCOUNT" != "$name" ]; then continue; fi
+            python autopost/buffer_crosspost.py post "$name"
+          done
+
+      - name: Save posted lists
+        if: always() && (github.event.inputs.mode || 'post') == 'post'
+        run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add autopost/accounts/*/posted.json autopost/accounts/*/buffer_posted.json 2>/dev/null || git add autopost/accounts/*/posted.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Autopost: record posted reels"
+          git pull --rebase origin main
+          git push
+
+      - name: Backup timer for the other lanes (Top Stories, hipersas, Designed That Way)
+        if: always() && github.event_name == 'workflow_dispatch' && github.actor != 'github-actions[bot]' && github.event.inputs.mode == 'post' && github.event.inputs.slot != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLOT: ${{ github.event.inputs.slot }}
+        run: python3 ci/kick.py
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-autopost-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log autopost" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

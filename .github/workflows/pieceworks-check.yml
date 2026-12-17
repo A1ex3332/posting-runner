@@ -1,0 +1,96 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/pieceworks-check.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Pieceworks 4-a-day check
+
+on:
+  schedule:
+    - cron: "41 0 * * *"    # daily: yesterday
+    - cron: "11 1 * * *"    # daily again in case GitHub drops the first tick
+    - cron: "41 12 * * *"   # today: catch-up ticks
+    - cron: "41 18 * * *"
+    - cron: "41 23 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "daily = judge yesterday, today = check today so far and catch up"
+        required: true
+        default: today
+        type: choice
+        options: [today, daily]
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: pieceworks-check
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          sparse-checkout: |
+            ci
+            hub
+            autopost/*.py
+            autopost/pause.json
+            autopost/accounts/viralclipsreelz/*.json
+            shorts/posted.json
+            longform/posted.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_REPO: A1ex3332/clipping-setup
+          ISSUE_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          mode="${{ github.event.inputs.mode }}"
+          if [ -z "$mode" ]; then
+            case "${{ github.event.schedule }}" in "41 0 * * *"|"11 1 * * *") mode=daily ;; *) mode=today ;; esac
+          fi
+          if [ "$mode" = daily ] && grep -q "^| $(date -u -d yesterday +%F) .*| daily |" hub/PIECEWORKS.md 2>/dev/null; then
+            echo "Yesterday already judged."; exit 0
+          fi
+          python hub/pieceworks_check.py "$mode"
+      - name: Save report
+        if: always()
+        run: |
+          git config user.name "pieceworks-check"
+          git config user.email "pieceworks-check@users.noreply.github.com"
+          git add hub/PIECEWORKS.md hub/board.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Pieceworks: 4-a-day check"
+          for i in 1 2 3; do git pull --rebase origin main && git push && break; sleep 5; done
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-pieceworks-check-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log pieceworks-check" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

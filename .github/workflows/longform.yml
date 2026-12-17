@@ -1,0 +1,79 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/longform.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Long-form YouTube video
+
+on:
+  schedule:
+    - cron: "3 18 * * 4"
+    - cron: "3 18 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = check the keys and show the next video, post = upload the next long-form video"
+        required: true
+        default: test
+        type: choice
+        options: [test, post]
+      lane:
+        description: "which lane: all, mystery, money or asmr"
+        required: false
+        default: all
+        type: choice
+        options: [all, mystery, money, asmr]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autopost-longform
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Upload
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: public
+          LANE: ${{ github.event.inputs.lane || (github.event.schedule == '3 18 * * 1' && 'money') || 'mystery' }}
+        run: python longform/post_long.py "${{ github.event.inputs.mode || 'post' }}" --lane "$LANE"
+      - name: Save posted list
+        if: (github.event.inputs.mode || 'post') == 'post'
+        run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add longform/posted.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Long-form: record posted video"
+          git pull --rebase origin main
+          git push
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-longform-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log longform" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

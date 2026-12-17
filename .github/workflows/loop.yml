@@ -1,0 +1,77 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/loop.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Views loop - collect metrics
+
+on:
+  schedule:
+    - cron: "11 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+
+concurrency:
+  group: loop-collect
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: ffprobe (for video lengths)
+        run: command -v ffprobe || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: Collect and score
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_REFRESH_TOKEN_TOPSTORIES: ${{ secrets.YT_REFRESH_TOKEN_TOPSTORIES }}
+          BM_YT_REFRESH_TOKEN: ${{ secrets.BM_YT_REFRESH_TOKEN }}
+        run: python loop/collect.py
+      - name: Pull new Instagram comments (for the daily reply step)
+        continue-on-error: true
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python autopost/engage.py pull viralclipsreelz
+      - name: Store reel metrics (Hipersas growth loop, read-only)
+        continue-on-error: true
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+        run: python loop/store_collect.py
+      - name: Save metrics
+        run: |
+          git config user.name "loop-bot"
+          git config user.email "loop-bot@users.noreply.github.com"
+          git add loop/experiments.csv loop/ypp.csv loop/youtube_stats.csv loop/youtube_daily.csv loop/raw autopost/accounts/*/comments.json 2>/dev/null || git add loop/experiments.csv loop/ypp.csv loop/youtube_stats.csv loop/youtube_daily.csv loop/raw
+          git add loop/store 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -m "Loop: collect metrics"
+          git pull --rebase origin main
+          git push
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-loop-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log loop" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"

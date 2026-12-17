@@ -1,0 +1,100 @@
+# GENERATED from A1ex3332/clipping-setup/.github/workflows/store-autopost.yml by ci/public_runner/build.py.
+# Do not edit here: change the private workflow and rebuild.
+name: Store reels (Buffer only)
+
+
+on:
+  schedule:
+    - cron: "23 4,6 * * *"
+    - cron: "23 11,13 * * *"
+    - cron: "23 18,19 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = show channels, queue and caption checks (posts nothing), post = publish the next reel now"
+        required: true
+        default: test
+        type: choice
+        options: [test, post, timer]   # timer = post, but with the scheduled run's window guards (ci/kick.py)
+      account:
+        description: "Folder name in autopost/buffer_accounts/"
+        required: true
+        default: hipersas
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autopost
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash ci/public_runner/quiet.sh {0}
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.mp4
+            !*.mov
+            !*.part[0-9]*
+
+      - name: Fetch only the videos this run can still post
+        run: python3 ci/lean_media.py --only autopost/buffer_accounts
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Post the next reel through Buffer
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY_HIPERSAS || secrets.BUFFER_API_KEY }}
+          MEDIA_REPO_TOKEN: ${{ secrets.MEDIA_REPO_TOKEN }}
+          MODE: ${{ (github.event.inputs.mode == 'timer' && 'post') || github.event.inputs.mode || 'post' }}
+          ACCOUNT: ${{ github.event.inputs.account || 'hipersas' }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "timer" ]; then export SCHEDULED=1; fi
+          python autopost/buffer_reel.py "$MODE" "$ACCOUNT"
+
+      - name: Send one older reel to newly added channels (TikTok, YouTube)
+        if: always() && contains(fromJSON('["post", "timer"]'), github.event.inputs.mode || 'post')
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY_HIPERSAS || secrets.BUFFER_API_KEY }}
+          ACCOUNT: ${{ github.event.inputs.account || 'hipersas' }}
+        run: python autopost/buffer_reel.py backfill "$ACCOUNT"
+
+      - name: Save posted list
+        if: always() && contains(fromJSON('["post", "timer"]'), github.event.inputs.mode || 'post')
+        run: |
+          git config user.name "autopost-bot"
+          git config user.email "autopost-bot@users.noreply.github.com"
+          git add autopost/buffer_accounts/*/posted.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Store autopost: record posted reels"
+          git pull --rebase origin main
+          git push
+
+      - name: Save the run log (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          d="hub/runlogs/$(date -u +%Y-%m)"
+          mkdir -p "$d"
+          cp "$RUNNER_TEMP/posting.log" "$d/$(date -u +%d-%H%M)-store-autopost-$GITHUB_RUN_ID.log" 2>/dev/null || exit 0
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add --sparse "$d" >/dev/null 2>&1
+          git commit -qm "run log store-autopost" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do git pull -q --rebase origin main >/dev/null 2>&1 && git push -q >/dev/null 2>&1 && break; sleep 5; done
+          echo "log saved"
