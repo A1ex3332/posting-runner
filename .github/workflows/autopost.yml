@@ -110,7 +110,7 @@ jobs:
           for dir in autopost/accounts/*/; do
             name=$(basename "$dir")
             if [ "$ACCOUNT" != "all" ] && [ "$ACCOUNT" != "$name" ]; then continue; fi
-            if [ -z "$IG_ACCESS_TOKEN" ] && ! grep -Eq '"instagram": *false' "$dir/config.json"; then
+            if [ -z "$IG_ACCESS_TOKEN" ] && { [ "$MODE" != post ] || ! grep -Eq '"instagram": *false' "$dir/config.json"; }; then
               echo "$name: no Instagram key here, skipped"; continue
             fi
             python autopost/post_reel.py "$MODE" "$name" || status=1
