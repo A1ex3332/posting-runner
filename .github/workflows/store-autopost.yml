@@ -22,7 +22,7 @@ on:
         default: hipersas
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: autopost

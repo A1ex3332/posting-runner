@@ -15,7 +15,7 @@ on:
         options: [test, post, branding]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: bitmech

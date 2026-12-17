@@ -15,7 +15,7 @@ on:
         options: [test, post]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: news-shorts

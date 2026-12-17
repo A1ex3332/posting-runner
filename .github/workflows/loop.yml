@@ -7,7 +7,7 @@ on:
     - cron: "11 6 * * *"
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: loop-collect

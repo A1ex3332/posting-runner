@@ -10,6 +10,9 @@ defaults:
   run:
     shell: bash ci/public_runner/quiet.sh {0}
 
+permissions:
+  contents: read
+
 jobs:
   retitle:
     runs-on: ubuntu-latest

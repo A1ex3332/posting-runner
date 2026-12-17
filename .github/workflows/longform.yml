@@ -22,7 +22,7 @@ on:
         options: [all, mystery, money, asmr]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: autopost-longform

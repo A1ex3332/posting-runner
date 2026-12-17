@@ -27,7 +27,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read
   actions: write   # ci/kick.py starts the other lanes
 
 concurrency:
