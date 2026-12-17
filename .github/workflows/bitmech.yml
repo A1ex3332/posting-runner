@@ -23,13 +23,25 @@ concurrency:
 
 defaults:
   run:
-    shell: bash ci/public_runner/quiet.sh {0}
+    shell: bash /tmp/quiet.sh {0}
 
 jobs:
   schedule:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Install the quiet shell
+        shell: bash
+        run: |
+          cat > /tmp/quiet.sh <<'QUIET'
+            LOG="${RUNNER_TEMP:-/tmp}/posting.log"
+            echo "=== step $(date -u +%H:%M:%S) UTC" >> "$LOG"
+            bash --noprofile --norc -eo pipefail "$1" >> "$LOG" 2>&1
+            rc=$?
+            echo "step finished (exit $rc)"
+            exit $rc
+          QUIET
+
       - uses: actions/checkout@v4
         with:
           repository: A1ex3332/clipping-setup
@@ -53,7 +65,7 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           BM_YT_REFRESH_TOKEN: ${{ secrets.BM_YT_REFRESH_TOKEN }}
-        shell: bash ci/public_runner/quiet.sh {0}
+        shell: bash /tmp/quiet.sh {0}
         run: |
           set -o pipefail
           python bitmech/schedule.py "${{ github.event.inputs.mode || 'post' }}" 2>&1 | tee bitmech/last-run.log

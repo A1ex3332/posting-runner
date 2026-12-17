@@ -29,13 +29,25 @@ concurrency:
 
 defaults:
   run:
-    shell: bash ci/public_runner/quiet.sh {0}
+    shell: bash /tmp/quiet.sh {0}
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Install the quiet shell
+        shell: bash
+        run: |
+          cat > /tmp/quiet.sh <<'QUIET'
+            LOG="${RUNNER_TEMP:-/tmp}/posting.log"
+            echo "=== step $(date -u +%H:%M:%S) UTC" >> "$LOG"
+            bash --noprofile --norc -eo pipefail "$1" >> "$LOG" 2>&1
+            rc=$?
+            echo "step finished (exit $rc)"
+            exit $rc
+          QUIET
+
       - uses: actions/checkout@v5
         with:
           repository: A1ex3332/clipping-setup
