@@ -1,0 +1,54 @@
+# One-off, read-only analytics read for the 24 Dec 2026 Pieceworks views audit.
+# Lives only on this work branch; it is not part of the generated posting lanes and must not reach main.
+name: Drop audit - read analytics (one-off)
+
+on:
+  push:
+    branches:
+      - claude/project-thread-uqbe98
+    paths:
+      - ".github/workflows/drop-pull.yml"
+      - "drop-pull.trigger"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drop-pull
+  cancel-in-progress: false
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: A1ex3332/clipping-setup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: claude/project-thread-uqbe98
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Read analytics (output goes to the private repo only)
+        shell: bash
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          mkdir -p loop/drop_pull
+          python loop/deep_pull.py > loop/drop_pull/last.log 2>&1 || echo "pull exited non-zero"
+          echo "pull step finished"
+      - name: Save results (private repo only)
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "posting-runner"
+          git config user.email "posting-runner@users.noreply.github.com"
+          git add loop/drop_pull >/dev/null 2>&1
+          git commit -qm "Drop audit: analytics read" >/dev/null 2>&1 || { echo "nothing to save"; exit 0; }
+          for i in 1 2 3; do
+            git pull -q --rebase origin claude/project-thread-uqbe98 >/dev/null 2>&1 && git push -q origin HEAD:claude/project-thread-uqbe98 >/dev/null 2>&1 && { echo "saved"; break; }
+            sleep 5
+          done
